@@ -346,10 +346,12 @@ jobs:
           .github/scripts/resolve-publish-env.sh
 
       - name: Publish with Gradle
+        env:
+          ORG_GRADLE_PROJECT_ngeRegistryToken: ${{ secrets.NGE_MAVEN_PUBLISH_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          gradle --no-daemon -p .github/gradle publishArtifacts
+          gradle --no-daemon -p .github/gradle publishArtifacts ${{ secrets.NGE_MAVEN_PUBLISH_TOKEN != '' && 'publishAllPublicationsToNgeRegistryRepository' || '' }}
 
   publish-candidate:
     if: github.repository == 'NostrGameEngine/angle-builder' && inputs.release_candidate && github.ref_type == 'tag'
