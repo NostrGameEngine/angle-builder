@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [master]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_candidate:
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -28,17 +33,21 @@ jobs:
       - name: Resolve pinned ANGLE commit + version
         id: info
         shell: bash
+        env:
+          RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
           set -euo pipefail
           SHA="$(tr -d '[:space:]' < ANGLE_COMMIT)"
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           SHORT="${SHA:0:12}"
 
-          if [[ "${{ github.event_name }}" == "release" ]]; then
-            VERSION="${{ github.event.release.tag_name }}"
-            if [[ "${GITHUB_RUN_ATTEMPT:-1}" != "1" ]]; then
-              VERSION="${VERSION}.r${GITHUB_RUN_ATTEMPT}"
-            fi
+          if [[ "${RELEASE_CANDIDATE}" == true ]]; then
+            [[ "$RELEASE_TAG" =~ ^v?[0-9][0-9A-Za-z]*([.-][0-9A-Za-z]+)*-RC$ ]]
+            VERSION="${RELEASE_TAG%-RC}"
+            VERSION="${VERSION#v}"
+          elif [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            VERSION="${RELEASE_TAG#v}"
           else
             VERSION="$(date -u +%Y%m%d).${SHORT}-SNAPSHOT"
           fi
@@ -65,7 +74,7 @@ jobs:
             args_file: release-linux-arm64.gn
     env:
       ANGLE_COMMIT: ${{ needs.resolve.outputs.ANGLE_COMMIT }}
-      ANGLE_DEBUG: ${{ github.event_name != 'release' }}
+      ANGLE_DEBUG: ${{ github.event_name != 'release' && !inputs.release_candidate }}
       DEPOT_TOOLS_PYTHON3: python3
     steps:
       - name: Checkout code
@@ -101,7 +110,7 @@ jobs:
     env:
       ANGLE_COMMIT: ${{ needs.resolve.outputs.ANGLE_COMMIT }}
       DEPOT_TOOLS_WIN_TOOLCHAIN: "0"
-      ANGLE_DEBUG: ${{ github.event_name != 'release' }}
+      ANGLE_DEBUG: ${{ github.event_name != 'release' && !inputs.release_candidate }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -140,7 +149,7 @@ jobs:
     runs-on: ${{ matrix.runs_on }}
     env:
       ANGLE_COMMIT: ${{ needs.resolve.outputs.ANGLE_COMMIT }}
-      ANGLE_DEBUG: ${{ github.event_name != 'release' }}
+      ANGLE_DEBUG: ${{ github.event_name != 'release' && !inputs.release_candidate }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -292,7 +301,7 @@ jobs:
 
   publish:
     if: >-
-      github.repository == 'NostrGameEngine/angle-builder' &&
+      github.repository == 'NostrGameEngine/angle-builder' && !inputs.release_candidate &&
       (github.event_name == 'release' ||
        (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.NGE_PUBLISH_SNAPSHOTS == 'true'))
     needs: [resolve, package]
@@ -341,3 +350,34 @@ jobs:
         run: |
           set -euo pipefail
           gradle --no-daemon -p .github/gradle publishArtifacts
+
+  publish-candidate:
+    if: github.repository == 'NostrGameEngine/angle-builder' && inputs.release_candidate && github.ref_type == 'tag'
+    needs: [resolve, package]
+    runs-on: ubuntu-latest
+    environment: release-candidate
+    permissions:
+      contents: read
+    container:
+      image: registry.gitlab.steamos.cloud/steamrt/sniper/sdk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - uses: actions/download-artifact@v4
+        with:
+          name: angle-maven-jars
+          path: dist
+      - name: Publish the tested native artifacts to staging
+        env:
+          VERSION: ${{ needs.resolve.outputs.VERSION }}
+          ORG_GRADLE_PROJECT_ngeStagingUsername: ${{ secrets.NGE_STAGING_USERNAME }}
+          ORG_GRADLE_PROJECT_ngeStagingPassword: ${{ secrets.NGE_STAGING_PASSWORD }}
+        run: DIST_DIR="$GITHUB_WORKSPACE/dist" gradle --no-daemon -p .github/gradle -PreleaseCandidate=true publishArtifacts

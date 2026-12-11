@@ -11,7 +11,11 @@ def githubUrl = System.getenv('GITHUB_MAVEN_URL') ?: "https://maven.pkg.github.c
 def githubUser = System.getenv('MAVEN_USERNAME') ?: ''
 def githubToken = System.getenv('MAVEN_TOKEN') ?: ''
 
-def sonatypeEnabled = (System.getenv('ENABLE_SONATYPE_PUBLISH') ?: 'false').toBoolean()
+def releaseCandidate = providers.gradleProperty('releaseCandidate').map { it.toBoolean() }.getOrElse(false)
+if (releaseCandidate && (versionValue =~ /(?i)-(SNAPSHOT|RC)(?:$|[-.])/)) {
+    throw new GradleException('Set VERSION to the final artifact version for an RC build')
+}
+def sonatypeEnabled = !releaseCandidate && (System.getenv('ENABLE_SONATYPE_PUBLISH') ?: 'false').toBoolean()
 def sonatypeUser = System.getenv('SONATYPE_USERNAME') ?: ''
 def sonatypePass = System.getenv('SONATYPE_PASSWORD') ?: ''
 def isSnapshot = versionValue.endsWith('-SNAPSHOT')
@@ -96,6 +100,14 @@ publishing {
     }
 
     repositories {
+        if (releaseCandidate) {
+            maven {
+                name = 'ngeStaging'
+                url = uri('https://maven.ngengine.org/staging/')
+                credentials(org.gradle.api.credentials.PasswordCredentials)
+            }
+            return
+        }
         maven {
             name = 'github'
             url = uri(githubUrl)
@@ -133,6 +145,10 @@ if (signingEnabled) {
 }
 
 tasks.register('publishArtifacts') {
+    if (releaseCandidate) {
+        dependsOn 'publishAngleNativesPublicationToNgeStagingRepository'
+        return
+    }
     dependsOn 'publishAngleNativesPublicationToGithubRepository'
     if (sonatypeEnabled) {
         dependsOn 'publishToSonatype'
