@@ -294,7 +294,7 @@ jobs:
     if: >-
       github.repository == 'NostrGameEngine/angle-builder' &&
       (github.event_name == 'release' ||
-       (github.event_name == 'push' && github.ref == 'refs/heads/master'))
+       (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.NGE_PUBLISH_SNAPSHOTS == 'true'))
     needs: [resolve, package]
     runs-on: ubuntu-latest
     container:
